@@ -50,7 +50,7 @@ BASE_SPEED = 2.0          # ⭐ в час
 REF_BONUS = 0.05          # ⭐/час за активного реферала
 REF_MIN_LAUNCHES = 3      # реферал засчитывается, только если запускал добычу минимум столько раз
 BROADCAST_BONUS = 5.0     # сколько ⭐ начислять всем, если выбрать «рассылка + бонус»
-BACKUP_SEND_EVERY = 12 * 3600  # раз в 12 часов бот присылает копию базы админу в Telegram
+BACKUP_SEND_EVERY = 3600  # раз в час бот присылает копию базы админу в Telegram
 MAX_REFS_COUNTED = 5      # больше стольких рефералов на скорость не влияют
 BOOST_COST = 0.0          # ускорение x2 бесплатное (за него нужно пройти 5 кнопок со спонсорами)
 BOOST_SECONDS = 3600
@@ -953,7 +953,7 @@ async def reminder_loop(bot: Bot):
 
 
 def _backup_db():
-    """Копия базы в папку backups (хранятся последние 10)."""
+    """Копия базы в папку backups (хранятся последние 24, то есть сутки при почасовых копиях)."""
     import glob
     import sqlite3
 
@@ -967,7 +967,7 @@ def _backup_db():
     finally:
         dst.close()
         src.close()
-    for old in sorted(glob.glob(os.path.join(folder, "starmine_*.db")))[:-10]:
+    for old in sorted(glob.glob(os.path.join(folder, "starmine_*.db")))[:-24]:
         os.remove(old)
 
 
@@ -975,7 +975,7 @@ _last_sent = 0.0
 
 
 async def backup_tick(bot: Bot, first: bool):
-    """Копия базы в папку backups + (раз в 12 часов) копия админу в Telegram, чтобы она жила вне хостинга."""
+    """Копия базы в папку backups + (раз в час) копия админу в Telegram, чтобы она жила вне хостинга."""
     global _last_sent
     await asyncio.to_thread(_backup_db)
     if not ADMIN_ID:
@@ -1014,7 +1014,7 @@ async def backup_loop(bot: Bot):
         except Exception:
             logging.exception("backup error")
         first = False
-        await asyncio.sleep(6 * 3600)  # проверка раз в 6 часов
+        await asyncio.sleep(BACKUP_SEND_EVERY)  # проверка и копия раз в час
 
 
 async def watcher(bot: Bot):
