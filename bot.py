@@ -50,6 +50,7 @@ BASE_SPEED = 2.0          # ⭐ в час
 REF_BONUS = 0.05          # ⭐/час за активного реферала
 REF_MIN_LAUNCHES = 3      # реферал засчитывается, только если запускал добычу минимум столько раз
 BROADCAST_BONUS = 5.0     # сколько ⭐ начислять всем, если выбрать «рассылка + бонус»
+BACKUP_SEND_EVERY = 12 * 3600  # раз в 12 часов бот присылает копию базы админу в Telegram
 MAX_REFS_COUNTED = 5      # больше стольких рефералов на скорость не влияют
 BOOST_COST = 0.0          # ускорение x2 бесплатное (за него нужно пройти 5 кнопок со спонсорами)
 BOOST_SECONDS = 3600
@@ -970,13 +971,50 @@ def _backup_db():
         os.remove(old)
 
 
-async def backup_loop():
+_last_sent = 0.0
+
+
+async def backup_tick(bot: Bot, first: bool):
+    """Копия базы в папку backups + (раз в 12 часов) копия админу в Telegram, чтобы она жила вне хостинга."""
+    global _last_sent
+    await asyncio.to_thread(_backup_db)
+    if not ADMIN_ID:
+        return
+    total = await _scalar("SELECT COUNT(*) FROM users")
+    if first and total == 0:
+        await bot.send_message(
+            ADMIN_ID,
+            "⚠️ База данных пустая. Если это не первый запуск бота, значит хостинг стёр файл.\n"
+            "Восстанови: /admin → «📥 Загрузить базу» и пришли последний файл starmine_….db "
+            "(их бот присылает в этот чат).",
+        )
+        return
+    if total > 0 and (first or time.time() - _last_sent >= BACKUP_SEND_EVERY):
+        tmp = os.path.join(os.path.dirname(os.path.abspath(DB)), "export_tmp.db")
+        try:
+            await asyncio.to_thread(_snapshot_db, tmp)
+            name = datetime.now().strftime("starmine_%Y%m%d_%H%M.db")
+            await bot.send_document(
+                ADMIN_ID,
+                FSInputFile(tmp, filename=name),
+                caption=f"💾 Автокопия базы. Пользователей: {total}. Храни последний файл.",
+                disable_notification=True,
+            )
+            _last_sent = time.time()
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+
+
+async def backup_loop(bot: Bot):
+    first = True
     while True:
         try:
-            await asyncio.to_thread(_backup_db)
+            await backup_tick(bot, first)
         except Exception:
             logging.exception("backup error")
-        await asyncio.sleep(6 * 3600)  # раз в 6 часов
+        first = False
+        await asyncio.sleep(6 * 3600)  # проверка раз в 6 часов
 
 
 async def watcher(bot: Bot):
@@ -1032,7 +1070,7 @@ async def main():
     dp = Dispatcher()
     dp.include_router(router)
     asyncio.create_task(watcher(bot))
-    _bg_tasks.add(asyncio.create_task(backup_loop()))
+    _bg_tasks.add(asyncio.create_task(backup_loop(bot)))
     _bg_tasks.add(asyncio.create_task(reminder_loop(bot)))
     await dp.start_polling(bot)
 
